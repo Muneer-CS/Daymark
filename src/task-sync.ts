@@ -6,6 +6,7 @@ export type Records = Record<string, StoredTask>
 export type Change = { opId: string; listKey: string; taskId: string } & (
   | { kind: 'add' | 'import'; task: Task; position: number }
   | { kind: 'edit'; text: string }
+  | { kind: 'task-note'; text: string }
   | { kind: 'complete'; completed: boolean }
   | { kind: 'delete' }
   | { kind: 'restore'; task: Task; deletion: string }
@@ -21,7 +22,9 @@ export function applyChange(previous: StoredTask | undefined, change: Change, st
     return previous ?? { ...change.task, listKey: change.listKey, position: change.position, revision, deletedBy: null }
   }
   if (change.kind === 'restore') {
-    if (previous?.deletedBy === change.deletion) return { ...previous, ...change.task, revision, deletedBy: null }
+    if (previous?.deletedBy === change.deletion) {
+      return { ...previous, text: change.task.text, completed: change.task.completed, revision, deletedBy: null }
+    }
     if (strict) throw new Error('This deletion has already changed on another device.')
     return previous
   }
@@ -31,6 +34,12 @@ export function applyChange(previous: StoredTask | undefined, change: Change, st
   }
   if (change.kind === 'delete') return { ...previous, revision, deletedBy: change.opId }
   if (change.kind === 'edit') return { ...previous, revision, text: change.text }
+  if (change.kind === 'task-note') {
+    const next = { ...previous, revision }
+    if (change.text) next.note = change.text
+    else delete next.note
+    return next
+  }
   if (change.kind === 'complete') return { ...previous, revision, completed: change.completed }
   return previous
 }
@@ -39,8 +48,8 @@ export function toLists(records: Records): TaskLists {
   const lists: TaskLists = {}
   const tasks = Object.values(records).filter(task => !task.deletedBy)
   tasks.sort((a, b) => a.position - b.position || a.id.localeCompare(b.id))
-  for (const { listKey, id, text, completed } of tasks) {
-    (lists[listKey] ??= []).push({ id, text, completed })
+  for (const { listKey, id, text, completed, note } of tasks) {
+    (lists[listKey] ??= []).push(note === undefined ? { id, text, completed } : { id, text, completed, note })
   }
   return lists
 }

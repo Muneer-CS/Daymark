@@ -5,6 +5,8 @@ import { DailyPopup, TaskPreview, dateButtonId, usePhoneLayout } from './daily-o
 import { taskStorage, type Task, type TaskLists } from './storage'
 import { AccessGate, SyncNotice, type Sync } from './access'
 import { newId, type Change } from './task-sync'
+import { noteLimit } from './note-sync'
+import { ThemeControl, ThemeProvider } from './theme'
 import './styles.css'
 
 const weekdays = [
@@ -23,11 +25,12 @@ function loadTasks() {
   }
 }
 
-function Calendar({ month, today, selected, lists, preview, onPreview, onDismissPreview, onMove, onToday, onSelect }: {
+function Calendar({ month, today, selected, lists, notes, preview, onPreview, onDismissPreview, onMove, onToday, onSelect }: {
   month: Date
   today: Date
   selected: Date | null
   lists: TaskLists
+  notes: Record<string, string>
   preview: Preview | null
   onPreview: (preview: Preview) => void
   onDismissPreview: (preview: Preview) => void
@@ -58,13 +61,14 @@ function Calendar({ month, today, selected, lists, preview, onPreview, onDismiss
             if (!date) return <span key={`blank-${index}`} aria-hidden="true" />
             const key = dayKey(date)
             const count = lists[key]?.length ?? 0
+            const hasNote = Boolean(notes[key]?.trim())
             return (
               <button
                 key={key}
                 id={dateButtonId(key)}
                 type="button"
                 className="date"
-                aria-label={dayLabel(date) + (count ? `, ${count} ${count === 1 ? 'task' : 'tasks'}` : '')}
+                aria-label={dayLabel(date) + (count ? `, ${count} ${count === 1 ? 'task' : 'tasks'}` : '') + (hasNote ? ', has note' : '')}
                 aria-current={key === todayKey ? 'date' : undefined}
                 aria-pressed={key === selectedKey}
                 aria-haspopup="dialog"
@@ -82,12 +86,18 @@ function Calendar({ month, today, selected, lists, preview, onPreview, onDismiss
                 onClick={() => onSelect(date)}
               >
                 <span>{date.getDate()}</span>
-                {count > 0 && <span className="task-dot" aria-hidden="true" />}
+                <span className="date-markers" aria-hidden="true">
+                  {count > 0 && <span className="task-dot" />}
+                  {hasNote && <span className="note-mark" />}
+                </span>
               </button>
             )
           })}
         </div>
-        <div className="calendar-legend"><span aria-hidden="true" />Has tasks</div>
+        <div className="calendar-legend">
+          <span><i className="task-dot" aria-hidden="true" />Has tasks</span>
+          <span><i className="note-mark" aria-hidden="true" />Has note</span>
+        </div>
       </div>
     </section>
   )
@@ -96,17 +106,45 @@ function Calendar({ month, today, selected, lists, preview, onPreview, onDismiss
 type TaskAction = { kind: 'add'; task: Task } | { kind: 'edit'; taskId: string; text: string }
   | { kind: 'complete'; taskId: string; completed: boolean } | { kind: 'delete'; task: Task }
 
-function Checklist({ title, context, tasks, onClose, footer, onAction }: {
+type NoteEditor = {
+  text: string
+  pending: boolean
+  failed: boolean
+  update: (text: string) => void
+  retry: () => void
+}
+
+function NoteField({ editor, label, inline = false }: { editor: NoteEditor; label: string; inline?: boolean }) {
+  return (
+    <div className={inline ? 'note-editor task-note-editor' : 'note-editor'}>
+      <textarea aria-label={label} placeholder="Write a note…" value={editor.text}
+        autoFocus={inline} maxLength={noteLimit} onChange={event => editor.update(event.target.value)} />
+      <div className="note-feedback">
+        {editor.failed ? <>
+          <span role="alert">Note couldn’t sync. Your text is still here.</span>
+          <button type="button" className="secondary" onClick={editor.retry}>Retry note</button>
+        </> : <span role="status">{editor.pending ? 'Note waiting to sync…' : editor.text ? 'Note synced' : ''}</span>}
+      </div>
+    </div>
+  )
+}
+
+function Checklist({ title, context, tasks, note, taskNote, onClose, footer, notice, onAction }: {
   title: string
   context?: string
   tasks: Task[]
+  note?: NoteEditor
+  taskNote: (task: Task) => NoteEditor
   onClose?: () => void
   footer?: ReactNode
+  notice?: ReactNode
   onAction: (action: TaskAction) => void
 }) {
   const [draft, setDraft] = useState('')
   const [addError, setAddError] = useState(false)
   const [editing, setEditing] = useState<{ id: string; text: string } | null>(null)
+  const [pane, setPane] = useState<'tasks' | 'notes'>('tasks')
+  const [expandedNote, setExpandedNote] = useState<string | null>(null)
   const addField = useRef<HTMLInputElement>(null)
   const editButton = useRef<HTMLButtonElement | null>(null)
   const completed = tasks.filter(task => task.completed).length
@@ -138,47 +176,58 @@ function Checklist({ title, context, tasks, onClose, footer, onAction }: {
       <div className="empty"><span className="empty-icon" aria-hidden="true">✓</span><p>No tasks yet</p></div>
     ) : (
       <ul className="task-list">
-        {tasks.map(task => (
-          <li key={task.id} className="task">
-            <label className={`task-label${task.completed ? ' completed' : ''}`}
-              hidden={Boolean(onClose && editing?.id === task.id)}>
-              <input type="checkbox" checked={task.completed} aria-label={task.text}
-                onChange={event => onAction({ kind: 'complete', taskId: task.id, completed: event.target.checked })} />
-              <span className="task-text">{task.text}</span>
-            </label>
-            <div className="task-actions" hidden={Boolean(onClose && editing?.id === task.id)}>
-              <button type="button" className="edit-button" aria-label={`Edit ${task.text}`}
-                aria-expanded={editing?.id === task.id}
-                onClick={event => {
-                  editButton.current = event.currentTarget
-                  setEditing({ id: task.id, text: task.text })
-                }}>Edit</button>
-              <button type="button" className="delete-button" aria-label={`Delete ${task.text}`}
-                onClick={() => {
-                  if (editing?.id === task.id) setEditing(null)
-                  onAction({ kind: 'delete', task })
-                }}>Delete</button>
-            </div>
-            {editing?.id === task.id && (
-              <form className="edit-form" onSubmit={event => {
-                event.preventDefault()
-                const text = editing.text.trim()
-                if (!text) return
-                onAction({ kind: 'edit', taskId: task.id, text })
-                finishEditing()
-              }} onKeyDown={event => {
-                if (event.key === 'Escape' && !onClose) finishEditing()
-              }}>
-                <input autoFocus aria-label="Edit task" value={editing.text}
-                  onChange={event => setEditing({ id: task.id, text: event.target.value })} />
-                <div className="edit-actions">
-                  <button type="submit" className="primary" disabled={!editing.text.trim()}>Save</button>
-                  <button type="button" className="secondary" onClick={finishEditing}>Cancel</button>
-                </div>
-              </form>
-            )}
-          </li>
-        ))}
+        {tasks.map(task => {
+          const noteOpen = expandedNote === task.id
+          const noteLabel = noteOpen ? 'Hide note' : task.note ? 'Note' : 'Add note'
+          return (
+            <li key={task.id} className="task">
+              <label className={`task-label${task.completed ? ' completed' : ''}`}
+                hidden={Boolean(onClose && editing?.id === task.id)}>
+                <input type="checkbox" checked={task.completed} aria-label={task.text}
+                  onChange={event => onAction({ kind: 'complete', taskId: task.id, completed: event.target.checked })} />
+                <span className="task-text">{task.text}</span>
+              </label>
+              <div className="task-actions" hidden={Boolean(onClose && editing?.id === task.id)}>
+                <button type="button" className="task-note-button" aria-label={`${noteLabel} for ${task.text}`}
+                  aria-expanded={noteOpen} onClick={() => setExpandedNote(noteOpen ? null : task.id)}>
+                  {noteLabel}
+                </button>
+                <button type="button" className="edit-button" aria-label={`Edit ${task.text}`}
+                  aria-expanded={editing?.id === task.id}
+                  onClick={event => {
+                    editButton.current = event.currentTarget
+                    setExpandedNote(null)
+                    setEditing({ id: task.id, text: task.text })
+                  }}>Edit</button>
+                <button type="button" className="delete-button" aria-label={`Delete ${task.text}`}
+                  onClick={() => {
+                    if (editing?.id === task.id) setEditing(null)
+                    if (noteOpen) setExpandedNote(null)
+                    onAction({ kind: 'delete', task })
+                  }}>Delete</button>
+              </div>
+              {editing?.id === task.id && (
+                <form className="edit-form" onSubmit={event => {
+                  event.preventDefault()
+                  const text = editing.text.trim()
+                  if (!text) return
+                  onAction({ kind: 'edit', taskId: task.id, text })
+                  finishEditing()
+                }} onKeyDown={event => {
+                  if (event.key === 'Escape' && !onClose) finishEditing()
+                }}>
+                  <input autoFocus aria-label="Edit task" value={editing.text}
+                    onChange={event => setEditing({ id: task.id, text: event.target.value })} />
+                  <div className="edit-actions">
+                    <button type="submit" className="primary" disabled={!editing.text.trim()}>Save</button>
+                    <button type="button" className="secondary" onClick={finishEditing}>Cancel</button>
+                  </div>
+                </form>
+              )}
+              {noteOpen && <NoteField inline editor={taskNote(task)} label={`Task note for ${task.text}`} />}
+            </li>
+          )
+        })}
       </ul>
     )
   )
@@ -195,15 +244,24 @@ function Checklist({ title, context, tasks, onClose, footer, onAction }: {
         ) : <h2 id={headingId}>{title}</h2>}
         {!onClose && tasks.length > 0 && <p className="progress">{completed} of {tasks.length} complete</p>}
       </div>
-      <form className="add-form" onSubmit={addTask}>
-        <input ref={addField} aria-label="New task" placeholder="Add a task…" value={draft}
-          aria-invalid={addError || undefined} aria-describedby={addError ? errorId : undefined}
-          onChange={event => { setDraft(event.target.value); setAddError(false) }} />
-        <button className="primary" type="submit"><span aria-hidden="true">+</span> Add</button>
-      </form>
-      {addError && <p id={errorId} className="field-error" role="alert">Enter a task first.</p>}
-      {onClose ? <div className="daily-tasks">{taskContent}</div> : taskContent}
+      {note && <div className="daily-switch" role="group" aria-label="Daily editor view">
+        <button type="button" aria-pressed={pane === 'tasks'} onClick={() => setPane('tasks')}>Tasks</button>
+        <button type="button" aria-pressed={pane === 'notes'} onClick={() => { setPane('notes'); setExpandedNote(null) }}>Notes</button>
+      </div>}
+      {pane === 'notes' && note ? (
+        <NoteField editor={note} label={`Note for ${title}`} />
+      ) : <>
+        <form className="add-form" onSubmit={addTask}>
+          <input ref={addField} aria-label="New task" placeholder="Add a task…" value={draft}
+            aria-invalid={addError || undefined} aria-describedby={addError ? errorId : undefined}
+            onChange={event => { setDraft(event.target.value); setAddError(false) }} />
+          <button className="primary" type="submit"><span aria-hidden="true">+</span> Add</button>
+        </form>
+        {addError && <p id={errorId} className="field-error" role="alert">Enter a task first.</p>}
+        {onClose ? <div className="daily-tasks">{taskContent}</div> : taskContent}
+      </>}
       {footer}
+      {!(pane === 'notes' && note?.failed) && notice}
     </section>
   )
 }
@@ -292,6 +350,14 @@ function App({ sync, onSignOut }: { sync: Sync; onSignOut: () => void }) {
     sync.enqueue(change)
   }
 
+  function taskNoteFor(listKey: string, task: Task): NoteEditor {
+    const state = sync.taskNoteState(listKey, task.id)
+    return {
+      text: task.note ?? '', pending: state === 'pending', failed: state === 'failed',
+      update: text => sync.editTaskNote(listKey, task.id, text), retry: sync.retry,
+    }
+  }
+
   function openDate(date: Date) {
     setPreview(null)
     setSelected(date)
@@ -318,6 +384,7 @@ function App({ sync, onSignOut }: { sync: Sync; onSignOut: () => void }) {
           <div className="brand"><span className="brand-icon" aria-hidden="true" />Daymark</div>
           <div className="account-tools">
             <time className="current-date" dateTime={dayKey(today)}>{dayLabel(today)}</time>
+            <ThemeControl />
             <button type="button" className="secondary" onClick={onSignOut}>Sign out</button>
           </div>
         </div>
@@ -338,7 +405,7 @@ function App({ sync, onSignOut }: { sync: Sync; onSignOut: () => void }) {
           </button>
         </div>}
         <div className="workspace">
-          <Calendar month={month} today={today} selected={selected} lists={lists} preview={visiblePreview}
+          <Calendar month={month} today={today} selected={selected} lists={lists} notes={sync.noteText} preview={visiblePreview}
             onPreview={item => { if (!selected) setPreview(item) }}
             onDismissPreview={item => setPreview(active =>
               active?.day === item.day && active.source === item.source ? null : active)}
@@ -347,6 +414,7 @@ function App({ sync, onSignOut }: { sync: Sync; onSignOut: () => void }) {
             onToday={goToToday} />
           <Checklist key={monthList} title="This Month’s To-Dos" context={monthLabel(month)}
             tasks={lists[monthList] ?? []}
+            taskNote={task => taskNoteFor(monthList, task)}
             onAction={action => applyAction(monthList, action)} />
         </div>
       </main>
@@ -354,7 +422,12 @@ function App({ sync, onSignOut }: { sync: Sync; onSignOut: () => void }) {
       {selected && dayList ? (
         <DailyPopup day={dayList} phone={phone} onClose={closeDay}>
           <Checklist key={dayList} title={dayLabel(selected)} tasks={lists[dayList] ?? []}
-            onClose={closeDay} footer={<>{undo}{phone && <SyncNotice sync={sync} compact />}</>}
+            taskNote={task => taskNoteFor(dayList, task)}
+            note={{
+              text: sync.noteText[dayList] ?? '', pending: sync.notePending(dayList), failed: sync.noteFailed(dayList),
+              update: text => sync.editNote(dayList, text), retry: sync.retry,
+            }}
+            onClose={closeDay} footer={undo} notice={phone && <SyncNotice sync={sync} compact />}
             onAction={action => applyAction(dayList, action)} />
         </DailyPopup>
       ) : (
@@ -365,5 +438,7 @@ function App({ sync, onSignOut }: { sync: Sync; onSignOut: () => void }) {
 }
 
 createRoot(document.getElementById('root')!).render(
-  <AccessGate>{(sync, onSignOut) => <App sync={sync} onSignOut={onSignOut} />}</AccessGate>,
+  <ThemeProvider>
+    <AccessGate>{(sync, onSignOut) => <App sync={sync} onSignOut={onSignOut} />}</AccessGate>
+  </ThemeProvider>,
 )

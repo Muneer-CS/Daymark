@@ -1,0 +1,16 @@
+{
+  "projects": {},
+  "targets": {
+    "daymark-calendar-6be191": {
+      "hosting": {
+        "preferred": [
+          "daymarkc"
+        ],
+        "original": [
+          "daymark-calendar-6be191"
+        ]
+      }
+    }
+  },
+  "etags": {}
+}

@@ -2,6 +2,7 @@ import { useEffect, useState, type FormEvent, type ReactNode } from 'react'
 import { onAuthStateChanged, signInWithEmailAndPassword, signOut, type User } from 'firebase/auth'
 import { emulatorMode, firebase } from './firebase-client'
 import { useTaskSync } from './use-task-sync'
+import { ThemeControl } from './theme'
 
 export type Sync = ReturnType<typeof useTaskSync>
 
@@ -9,7 +10,10 @@ function AccountScreen({ children, onSignOut }: { children: ReactNode; onSignOut
   return (
     <main className="shell account-shell">
       <section className="card account-card">
-        <div className="brand"><span className="brand-icon" aria-hidden="true" />Daymark</div>
+        <div className="account-heading">
+          <div className="brand"><span className="brand-icon" aria-hidden="true" />Daymark</div>
+          <ThemeControl />
+        </div>
         {children}
         {onSignOut && <button type="button" className="secondary" onClick={onSignOut}>Sign out</button>}
       </section>
@@ -98,7 +102,7 @@ export function SyncNotice({ sync, compact = false }: { sync: Sync; compact?: bo
       <div role={sync.failure || sync.browserError ? 'alert' : 'status'}>
         {sync.failure ? `${sync.failure} Your pending changes are still on this device.`
           : sync.pendingCount ? `${sync.pendingCount} ${sync.pendingCount === 1 ? 'change' : 'changes'} not synced yet.`
-            : sync.cached ? 'Offline. Showing the last synced checklists.'
+            : sync.cached ? 'Offline. Showing the last synced checklists and notes.'
               : 'All changes synced'}
         {sync.browserError && <div>{sync.browserError}</div>}
       </div>

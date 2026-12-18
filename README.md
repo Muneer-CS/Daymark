@@ -1,8 +1,10 @@
 # Daymark
 
-Daymark syncs monthly and daily checklists with Firebase Authentication and Cloud Firestore. It uses an email-and-password account provisioned by the owner.
+Daymark syncs monthly and daily checklists, date notes, and notes attached to tasks with Firebase Authentication and Cloud Firestore. It uses an email-and-password account provisioned by the owner. Choose **System**, **Light**, or **Dark** from the theme menu.
 
-The live Daymark project is `daymark-calendar-6be191`. Open [https://daymark-calendar-6be191.web.app/](https://daymark-calendar-6be191.web.app/) on the laptop or phone. To create the owner login, use [Authentication → Users](https://console.firebase.google.com/project/daymark-calendar-6be191/authentication/users) in the Firebase Console. Set the password in the console and use the account's User UID for the Firestore owner record described below.
+Open [daymarkc.web.app](https://daymarkc.web.app/) on the laptop or phone. The [original Hosting address](https://daymark-calendar-6be191.web.app/) serves the same app for existing bookmarks and home-screen shortcuts. Both use the Firebase project `daymark-calendar-6be191`. Sign in at either address with the same owner account to see the same tasks and notes. Theme preferences and sign-in sessions are stored by browser origin.
+
+To create the owner login during initial setup, use [Authentication → Users](https://console.firebase.google.com/project/daymark-calendar-6be191/authentication/users) in the Firebase Console. Set the password in the console and use the account's User UID for the Firestore owner record described below.
 
 ## Set up the designated owner on Spark
 
@@ -10,21 +12,27 @@ The live Daymark project is `daymark-calendar-6be191`. Open [https://daymark-cal
 2. Open **Authentication → Sign-in method** and enable **Email/Password**. Open **Authentication → Users → Add user**, create your owner account, and copy its **User UID**. Keep your password in your password manager. [Firebase email/password setup](https://firebase.google.com/docs/auth/web/password-auth)
 3. In **Firestore Database → Data**, create the document `daymarkConfig/owner`. Add one field named `uid` of type **string** with the exact User UID from step 2. Use the Firebase console for this administrative step. The web app cannot grant ownership.
 4. In **Firestore Database → Rules**, replace the rules with the contents of `firestore.rules` and click **Publish**. Alternatively, use `npx firebase-tools deploy --only firestore:rules --project YOUR_PROJECT_ID`. Use a dedicated Daymark project because this rules file defines access for the whole default database. [Deploy Firebase Security Rules](https://firebase.google.com/docs/rules/manage-deploy)
-5. In **Project settings → General → Your apps**, select or register the Daymark **Web app**. Use the Firebase config values to fill in `.env.hosting.local` from `.env.example`. Set `VITE_DAYMARK_EMULATORS=0`. Use the `authDomain` Firebase supplies for the selected site. Administrative credentials and owner passwords belong outside the app and source control. [Add Firebase to a web app](https://firebase.google.com/docs/web/setup)
+5. In **Project settings → General → Your apps**, select or register the Daymark **Web app**. Use its Firebase config values, including the existing `authDomain`, to fill in `.env.hosting.local` from `.env.example`. Set `VITE_DAYMARK_EMULATORS=0`. Administrative credentials and owner passwords belong outside the app and source control. [Add Firebase to a web app](https://firebase.google.com/docs/web/setup)
 
 ## Deploy the HTTPS site
 
-Use the **Firebase Hosting** product for this static site. If the project has no default Hosting site, create it from the Firebase Hosting screen or use `npx firebase-tools hosting:sites:create SITE_ID --project PROJECT_ID`. Use the same Daymark project for the web app, Firestore and Hosting. [Firebase Hosting default site](https://firebase.google.com/docs/hosting/default-site)
+The `preferred` and `original` Hosting targets in `.firebaserc` point to the two live sites in the same project. The short hostname is listed in **Authentication → Settings → Authorized domains**. [Firebase Hosting multisite configuration](https://firebase.google.com/docs/hosting/multisites)
 
 From the app folder, authenticate the CLI with a Google account that can deploy to the selected project, install dependencies, and deploy:
 
 ```sh
 npx firebase-tools login
 npm ci
-npx firebase-tools deploy --only firestore:rules,hosting --project PROJECT_ID
+npx firebase-tools deploy --only firestore:rules,hosting:preferred --project daymark-calendar-6be191
 ```
 
-The Hosting predeploy hook builds `dist-hosting` and checks that the web config uses the deployment project with emulators disabled. Open the **Hosting URL** printed by Firebase. Use that HTTPS address on the laptop and phone. The site's ID can differ from the project ID. [Deploy to Firebase Hosting](https://firebase.google.com/docs/hosting/quickstart)
+The predeploy hook builds `dist-hosting` and checks that the web config matches the deployment project with emulators disabled. After verifying the new build at [daymarkc.web.app](https://daymarkc.web.app/), release the same Hosting content and configuration at the original address:
+
+```sh
+npx firebase-tools hosting:clone daymarkc:live daymark-calendar-6be191:live --project daymark-calendar-6be191
+```
+
+[Firebase Hosting release cloning](https://firebase.google.com/docs/hosting/manage-hosting-resources)
 
 ## Import from the original localhost browser
 

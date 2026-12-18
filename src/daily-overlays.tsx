@@ -79,15 +79,29 @@ function useOverlayPosition(key: string, phone = false) {
     const observer = new ResizeObserver(place)
     observer.observe(panel)
     observer.observe(anchor)
-    window.addEventListener('resize', place)
+    function resize() {
+      place()
+      if (!phone || !panel) return
+      const field = panel.querySelector<HTMLTextAreaElement>('.task-note-editor textarea:focus')
+      const list = field?.closest<HTMLElement>('.daily-tasks')
+      if (!field || !list) return
+      const fieldBounds = field.getBoundingClientRect()
+      const listBounds = list.getBoundingClientRect()
+      if (fieldBounds.height >= listBounds.height || fieldBounds.top < listBounds.top) {
+        list.scrollTop += fieldBounds.top - listBounds.top - 3
+      } else if (fieldBounds.bottom > listBounds.bottom) {
+        list.scrollTop += fieldBounds.bottom - listBounds.bottom + 3
+      }
+    }
+    window.addEventListener('resize', resize)
     window.addEventListener('scroll', place, { passive: true })
-    viewport?.addEventListener('resize', place)
+    viewport?.addEventListener('resize', resize)
     viewport?.addEventListener('scroll', place)
     return () => {
       observer.disconnect()
-      window.removeEventListener('resize', place)
+      window.removeEventListener('resize', resize)
       window.removeEventListener('scroll', place)
-      viewport?.removeEventListener('resize', place)
+      viewport?.removeEventListener('resize', resize)
       viewport?.removeEventListener('scroll', place)
     }
   }, [key, phone])
@@ -138,7 +152,9 @@ export function DailyPopup({ day, phone, onClose, children }: {
         aria-labelledby="daily-title"
         onKeyDown={event => {
           if (!phone || event.key !== 'Tab') return
-          const controls = Array.from(event.currentTarget.querySelectorAll<HTMLElement>('button:not([disabled]), input:not([disabled])'))
+          const controls = Array.from(event.currentTarget.querySelectorAll<HTMLElement>(
+            'button:not([disabled]), input:not([disabled]), textarea:not([disabled])',
+          )).filter(control => !control.closest('[hidden]'))
           const boundary = event.shiftKey ? controls.at(0) : controls.at(-1)
           if (document.activeElement === boundary) {
             event.preventDefault()
