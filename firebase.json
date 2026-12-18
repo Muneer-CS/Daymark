@@ -1,26 +1,15 @@
 {
   "auth": { "providers": { "emailPassword": true } },
   "firestore": { "rules": "firestore.rules" },
-  "hosting": [
-    {
-      "target": "preferred",
-      "public": "dist-hosting",
-      "predeploy": "npm run build:hosting",
-      "headers": [
-        { "source": "/assets/**", "headers": [{ "key": "Cache-Control", "value": "public, max-age=31536000, immutable" }] }
-      ],
-      "rewrites": [{ "source": "**", "destination": "/index.html" }]
-    },
-    {
-      "target": "original",
-      "public": "dist-hosting",
-      "predeploy": "npm run build:hosting",
-      "headers": [
-        { "source": "/assets/**", "headers": [{ "key": "Cache-Control", "value": "public, max-age=31536000, immutable" }] }
-      ],
-      "rewrites": [{ "source": "**", "destination": "/index.html" }]
-    }
-  ],
+  "hosting": {
+    "target": "preferred",
+    "public": "dist-hosting",
+    "predeploy": "npm run build:hosting",
+    "headers": [
+      { "source": "/assets/**", "headers": [{ "key": "Cache-Control", "value": "public, max-age=31536000, immutable" }] }
+    ],
+    "rewrites": [{ "source": "**", "destination": "/index.html" }]
+  },
   "emulators": {
     "auth": { "host": "127.0.0.1", "port": 9099 },
     "firestore": { "host": "127.0.0.1", "port": 8080 },

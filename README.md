@@ -2,7 +2,7 @@
 
 Daymark syncs monthly and daily checklists, date notes, and notes attached to tasks with Firebase Authentication and Cloud Firestore. It uses an email-and-password account provisioned by the owner. Choose **System**, **Light**, or **Dark** from the theme menu.
 
-Open [daymarkc.web.app](https://daymarkc.web.app/) on the laptop or phone. The [original Hosting address](https://daymark-calendar-6be191.web.app/) serves the same app for existing bookmarks and home-screen shortcuts. Both use the Firebase project `daymark-calendar-6be191`. Sign in at either address with the same owner account to see the same tasks and notes. Theme preferences and sign-in sessions are stored by browser origin.
+Open [daymarkc.web.app](https://daymarkc.web.app/) on the laptop or phone and sign in with the owner account to see your tasks and notes. Daymark uses the Firebase project `daymark-calendar-6be191`. Theme preferences are stored in each browser.
 
 To create the owner login during initial setup, use [Authentication → Users](https://console.firebase.google.com/project/daymark-calendar-6be191/authentication/users) in the Firebase Console. Set the password in the console and use the account's User UID for the Firestore owner record described below.
 
@@ -16,23 +16,17 @@ To create the owner login during initial setup, use [Authentication → Users](h
 
 ## Deploy the HTTPS site
 
-The `preferred` and `original` Hosting targets in `.firebaserc` point to the two live sites in the same project. The short hostname is listed in **Authentication → Settings → Authorized domains**. [Firebase Hosting multisite configuration](https://firebase.google.com/docs/hosting/multisites)
+The `preferred` Hosting target in `.firebaserc` points to `daymarkc`. The hostname is listed in **Authentication → Settings → Authorized domains**. [Firebase Hosting deployment targets](https://firebase.google.com/docs/cli/targets)
 
 From the app folder, authenticate the CLI with a Google account that can deploy to the selected project, install dependencies, and deploy:
 
 ```sh
 npx firebase-tools login
 npm ci
-npx firebase-tools deploy --only firestore:rules,hosting:preferred --project daymark-calendar-6be191
+npx firebase-tools deploy --only hosting:preferred --project daymark-calendar-6be191
 ```
 
-The predeploy hook builds `dist-hosting` and checks that the web config matches the deployment project with emulators disabled. After verifying the new build at [daymarkc.web.app](https://daymarkc.web.app/), release the same Hosting content and configuration at the original address:
-
-```sh
-npx firebase-tools hosting:clone daymarkc:live daymark-calendar-6be191:live --project daymark-calendar-6be191
-```
-
-[Firebase Hosting release cloning](https://firebase.google.com/docs/hosting/manage-hosting-resources)
+The predeploy hook builds `dist-hosting` and checks that the web config matches the deployment project with emulators disabled. Verify the build at [daymarkc.web.app](https://daymarkc.web.app/) after deploying.
 
 ## Import from the original localhost browser
 
