@@ -1,0 +1,32 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function isOwner() {
+      return request.auth != null &&
+        get(/databases/$(database)/documents/daymarkConfig/owner).data.uid == request.auth.uid;
+    }
+    function validTask() {
+      let data = request.resource.data;
+      return data.keys().hasAll(['id', 'listKey', 'text', 'completed', 'position', 'revision', 'deletedBy'])
+        && data.keys().hasOnly(['id', 'listKey', 'text', 'completed', 'position', 'revision', 'deletedBy'])
+        && data.id is string && data.id.size() > 0
+        && data.listKey is string && data.listKey.matches('^[0-9]{4,6}-[0-9]{2}(-[0-9]{2})?$')
+        && data.text is string && data.completed is bool && data.position is int
+        && data.revision is int && data.revision > 0
+        && (data.deletedBy == null || data.deletedBy is string);
+    }
+    match /daymarkTasks/{taskId} {
+      allow read: if isOwner();
+      allow create: if isOwner() && validTask();
+      allow update: if isOwner() && validTask()
+        && request.resource.data.id == resource.data.id
+        && request.resource.data.listKey == resource.data.listKey
+        && request.resource.data.revision == resource.data.revision + 1;
+    }
+    match /daymarkOperations/{operationId} {
+      allow get: if isOwner();
+      allow create: if isOwner() && request.resource.data.keys().hasOnly(['savedAt'])
+        && request.resource.data.savedAt == request.time;
+    }
+  }
+}

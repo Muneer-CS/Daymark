@@ -1,0 +1,11 @@
+node_modules/
+dist/
+dist-hosting/
+.firebase/
+firebase-export-*/
+emulator-data/
+*.tsbuildinfo
+.env
+.env.*
+!.env.example
+*-debug.log*
