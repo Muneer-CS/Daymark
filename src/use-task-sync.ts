@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { Firestore } from 'firebase/firestore'
-import { applyChange, newId, recordKey, saveChange, toLists, watchTasks, type Change, type Records } from './task-sync'
+import { changeRecordId, newId, projectChange, saveChange, watchTasks, type Change, type ListedTask, type Records } from './task-sync'
 import { saveNote, watchNotes, type NoteChange, type Notes } from './note-sync'
 import type { TaskLists } from './storage'
+import { resolveWorkspace, type Workspace } from './workspace'
 
 type SyncChange = Change | NoteChange
 type Pending = { change: SyncChange; order: number; failed?: string }
@@ -10,7 +11,7 @@ type Pending = { change: SyncChange; order: number; failed?: string }
 function sameNote(left: SyncChange, right: SyncChange) {
   if (left.kind === 'note') return right.kind === 'note' && left.day === right.day
   return left.kind === 'task-note' && right.kind === 'task-note'
-    && left.listKey === right.listKey && left.taskId === right.taskId
+    && changeRecordId(left) === changeRecordId(right)
 }
 
 function loadPending(key: string): Pending[] {
@@ -47,6 +48,7 @@ export function useTaskSync(db: Firestore, project: string, uid: string) {
   const order = useRef(initial.pending.at(-1)?.order ?? 0)
   const [records, setRecords] = useState<Records>({})
   const [notes, setNotes] = useState<Notes>({})
+  const [workspace, setWorkspace] = useState<Workspace | null>(null)
   const [status, setStatus] = useState<'loading' | 'ready' | 'denied' | 'error'>('loading')
   const [cached, setCached] = useState(false)
   const [browserError, setBrowserError] = useState(initial.error)
@@ -81,6 +83,8 @@ export function useTaskSync(db: Firestore, project: string, uid: string) {
     const cache = { tasks: true, notes: true }
     const verified = { tasks: false, notes: false }
     let active = true
+    let stopTasks = () => {}
+    let stopNotes = () => {}
     function receive(source: keyof typeof cache, fromCache: boolean) {
       if (!active) return false
       cache[source] = fromCache
@@ -92,30 +96,43 @@ export function useTaskSync(db: Firestore, project: string, uid: string) {
       }
       return verified[source]
     }
-    function fail(error: Error) {
+    function fail(error: unknown) {
+      if (!active) return
+      if (import.meta.env.VITE_DAYMARK_EMULATORS === '1') {
+        const code = error instanceof Error && 'code' in error ? error.code : 'unknown'
+        const offline = error instanceof Error && /client is offline/i.test(error.message)
+        console.warn(`Daymark emulator workspace error: ${code}${offline ? ' (client is offline)' : ''}`)
+      }
       active = false
       secured.current = false
+      stopTasks()
+      stopNotes()
+      setWorkspace(null)
       setRecords({})
       setNotes({})
-      setStatus('code' in error && error.code === 'permission-denied' ? 'denied' : 'error')
+      setStatus(error instanceof Error && 'code' in error && error.code === 'permission-denied' ? 'denied' : 'error')
     }
-    const stopTasks = watchTasks(db, (tasks, cached) => {
-      if (receive('tasks', cached)) setRecords(current => merge(current, tasks))
-    }, fail)
-    const stopNotes = watchNotes(db, (incoming, cached) => {
-      if (receive('notes', cached)) setNotes(current => merge(current, incoming))
-    }, fail)
+    void resolveWorkspace(db, uid).then(scope => {
+      if (!active) return
+      setWorkspace(scope)
+      stopTasks = watchTasks(db, scope, (tasks, cached) => {
+        if (receive('tasks', cached)) setRecords(current => merge(current, tasks))
+      }, fail)
+      stopNotes = watchNotes(db, scope, (incoming, cached) => {
+        if (receive('notes', cached)) setNotes(current => merge(current, incoming))
+      }, fail)
+    }).catch(fail)
     return () => {
       active = false
       secured.current = false
       stopTasks()
       stopNotes()
     }
-  }, [db, connectionAttempt])
+  }, [db, connectionAttempt, uid])
 
   const first = queue[0]
   useEffect(() => {
-    if (status !== 'ready' || !first || first.failed) return
+    if (status !== 'ready' || !workspace || !first || first.failed) return
     let active = true
     const change = first.change
     const timer = window.setTimeout(async () => {
@@ -123,10 +140,10 @@ export function useTaskSync(db: Firestore, project: string, uid: string) {
       sending.current = change.opId
       try {
         if (change.kind === 'note') {
-          const saved = await saveNote(db, change)
+          const saved = await saveNote(db, workspace, change)
           if (active && saved) setNotes(current => merge(current, { [change.day]: saved }))
         } else {
-          const { key: id, task } = await saveChange(db, change)
+          const { key: id, task } = await saveChange(db, workspace, change)
           if (active && task) setRecords(current => merge(current, { [id]: task }))
         }
         if (active) changeQueue(items => items.filter(item => item.change.opId !== change.opId))
@@ -144,17 +161,15 @@ export function useTaskSync(db: Firestore, project: string, uid: string) {
       active = false
       window.clearTimeout(timer)
     }
-  }, [db, first, status, changeQueue])
+  }, [db, first, status, changeQueue, workspace])
 
-  const lists = useMemo(() => {
+  const projectedRecords = useMemo(() => {
     const projected = { ...records }
     for (const { change } of queue) {
       if (change.kind === 'note') continue
-      const id = recordKey(change.listKey, change.taskId)
-      const next = applyChange(projected[id], change)
-      if (next) projected[id] = next
+      projectChange(projected, change)
     }
-    return toLists(projected)
+    return projected
   }, [records, queue])
 
   const noteText = useMemo(() => {
@@ -181,14 +196,14 @@ export function useTaskSync(db: Firestore, project: string, uid: string) {
     const expanded: Record<string, 'pending' | 'failed'> = {}
     for (const { change, failed } of queue) {
       if (change.kind !== 'task-note') continue
-      const id = recordKey(change.listKey, change.taskId)
+      const id = changeRecordId(change)
       if (expanded[id] !== 'failed') expanded[id] = failed ? 'failed' : 'pending'
     }
     return expanded
   }, [queue])
 
   async function importTasks(local: TaskLists) {
-    if (importing.current) return
+    if (workspace?.kind !== 'owner' || importing.current) return
     importing.current = true
     setImportStatus('running')
     let position = Date.now()
@@ -196,7 +211,7 @@ export function useTaskSync(db: Firestore, project: string, uid: string) {
       for (const [listKey, tasks] of Object.entries(local)) {
         for (const task of tasks) {
           if (!secured.current) throw new Error('Owner access changed during import')
-          const result = await saveChange(db, {
+          const result = await saveChange(db, workspace, {
             kind: 'import', listKey, taskId: task.id, opId: newId(), task, position: position++,
           })
           if (result.task) {
@@ -219,13 +234,15 @@ export function useTaskSync(db: Firestore, project: string, uid: string) {
   }
 
   return {
-    status, cached, lists, enqueue, noteText, browserError, pendingCount: queue.length, failure: first?.failed,
+    status, cached, records: projectedRecords, enqueue, noteText, browserError, pendingCount: queue.length, failure: first?.failed,
     editNote: (day: string, text: string) => enqueue({ kind: 'note', opId: newId(), day, text }),
-    editTaskNote: (listKey: string, taskId: string, text: string) => enqueue({ kind: 'task-note', opId: newId(), listKey, taskId, text }),
-    taskNoteState: (listKey: string, taskId: string) => taskNoteState[recordKey(listKey, taskId)],
+    editTaskNote: (listKey: string, task: ListedTask, text: string) => enqueue({
+      kind: 'task-note', opId: newId(), listKey, taskId: task.id, recordId: task.recordId, occurrence: task.occurrence, text,
+    }),
+    taskNoteState: (task: ListedTask) => taskNoteState[task.recordId],
     notePending: (day: string) => queue.some(({ change }) => change.kind === 'note' && change.day === day),
     noteFailed: (day: string) => first?.change.kind === 'note' && first.change.day === day && Boolean(first.failed),
-    importTasks, importStatus, retryConnection,
+    importTasks, importStatus, retryConnection, canImport: workspace?.kind === 'owner',
     retry: () => changeQueue(items => items.map((item, index) => index === 0 ? { ...item, failed: undefined } : item)),
     discard: () => changeQueue(items => items.slice(1)),
   }

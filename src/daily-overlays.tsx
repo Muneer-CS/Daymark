@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef, useState, type ReactNode } from 'react'
-import type { Task } from './storage'
+import type { ListedTask } from './task-sync'
 
 const phoneQuery = '(max-width: 760px) and (pointer: coarse) and (hover: none)'
 const edge = 12
@@ -108,7 +108,7 @@ function useOverlayPosition(key: string, phone = false) {
   return ref
 }
 
-export function TaskPreview({ day, tasks }: { day: string; tasks: Task[] }) {
+export function TaskPreview({ day, tasks }: { day: string; tasks: ListedTask[] }) {
   const ref = useOverlayPosition(day)
   return (
     <div ref={ref} id="date-task-preview" className="task-preview card" role="tooltip" aria-label={
@@ -117,7 +117,7 @@ export function TaskPreview({ day, tasks }: { day: string; tasks: Task[] }) {
     }>
       <ul aria-hidden="true">
         {tasks.slice(0, 3).map(task => (
-          <li key={task.id} className={task.completed ? 'preview-completed' : undefined}>
+          <li key={task.recordId} className={task.completed ? 'preview-completed' : undefined}>
             <span className="preview-check">{task.completed ? '✓' : '○'}</span>
             <span className="preview-title">{task.text}</span>
           </li>
@@ -128,17 +128,20 @@ export function TaskPreview({ day, tasks }: { day: string; tasks: Task[] }) {
   )
 }
 
-export function DailyPopup({ day, phone, onClose, children }: {
+export function DailyPopup({ day, phone, onClose, children, focusTaskId }: {
   day: string
   phone: boolean
   onClose: () => void
   children: ReactNode
+  focusTaskId?: string
 }) {
   const ref = useOverlayPosition(day, phone)
   useLayoutEffect(() => {
     const panel = ref.current
-    panel?.querySelector<HTMLElement>(phone ? '.close-day' : '.add-form input')?.focus({ preventScroll: true })
-  }, [day, phone, ref])
+    const task = focusTaskId ? document.getElementById(focusTaskId) : null
+    if (task && panel?.contains(task)) task.focus()
+    else panel?.querySelector<HTMLElement>(phone ? '.close-day' : '.add-form input')?.focus({ preventScroll: true })
+  }, [day, phone, ref, focusTaskId])
 
   return (
     <>

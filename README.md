@@ -1,10 +1,23 @@
 # Daymark
 
-Daymark syncs monthly and daily checklists, date notes, and notes attached to tasks with Firebase Authentication and Cloud Firestore. It uses an email-and-password account provisioned by the owner. Choose **System**, **Light**, or **Dark** from the theme menu.
+Daymark syncs monthly and daily checklists, date notes, and notes attached to tasks with Firebase Authentication and Cloud Firestore. Each approved email-and-password account has a private calendar. Choose **System**, **Light**, or **Dark** from the theme menu.
 
-Open [daymarkc.web.app](https://daymarkc.web.app/) on the laptop or phone and sign in with the owner account to see your tasks and notes. Daymark uses the Firebase project `daymark-calendar-6be191`. Theme preferences are stored in each browser.
+Open [daymarkc.web.app](https://daymarkc.web.app/) on the laptop or phone and sign in to see your tasks and notes. Daymark uses the Firebase project `daymark-calendar-6be191`. Theme preferences are stored in each browser.
 
-To create the owner login during initial setup, use [Authentication → Users](https://console.firebase.google.com/project/daymark-calendar-6be191/authentication/users) in the Firebase Console. Set the password in the console and use the account's User UID for the Firestore owner record described below.
+**Next 7 Days** follows today while **Important Tasks** follows the month you are viewing. Star an unfinished task to add it to Important Tasks. Open **Missed Tasks** to check off or reschedule overdue daily tasks.
+
+Use **Quick Add** to schedule a task without changing the displayed month, or **Move** to reschedule a task or assign a monthly to-do to a date. **Search** finds task titles, task notes, and daily notes across your account.
+
+Choose **Repeat** on a dated task for a daily, weekly, or monthly schedule. Edits, completions, moves, and skips apply to one occurrence. **Stop future repeats** keeps earlier occurrences. A monthly repeat on the 31st uses the last day in shorter months.
+
+## Add a person
+
+1. In [Firebase Authentication → Users](https://console.firebase.google.com/project/daymark-calendar-6be191/authentication/users), click **Add user**. Enter their email address and a password, then save and copy the **User UID** from the new row.
+2. In [Firestore Database → Data](https://console.firebase.google.com/project/daymark-calendar-6be191/firestore/databases/-default-/data), open **daymarkAccounts** and click **Add document**. If the collection does not exist yet, click **Start collection** and enter `daymarkAccounts` as the collection ID.
+3. For **Document ID**, paste the User UID. Add a field named `enabled` with type **boolean** and value **true**, then save.
+4. Have them sign in at [daymarkc.web.app](https://daymarkc.web.app/) with that email and password. Daymark opens an empty calendar for the new account. Repeat the same steps for future accounts.
+
+The original owner's calendar keeps its existing storage and the original owner account is the only account that can import tasks from the former browser-only version.
 
 ## Set up the designated owner on Spark
 
@@ -23,7 +36,7 @@ From the app folder, authenticate the CLI with a Google account that can deploy 
 ```sh
 npx firebase-tools login
 npm ci
-npx firebase-tools deploy --only hosting:preferred --project daymark-calendar-6be191
+npx firebase-tools deploy --only "firestore:rules,hosting:preferred" --project daymark-calendar-6be191
 ```
 
 The predeploy hook builds `dist-hosting` and checks that the web config matches the deployment project with emulators disabled. Verify the build at [daymarkc.web.app](https://daymarkc.web.app/) after deploying.

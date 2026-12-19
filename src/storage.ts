@@ -1,4 +1,4 @@
-export type Task = { id: string; text: string; completed: boolean; note?: string }
+export type Task = { id: string; text: string; completed: boolean; note?: string; starred?: boolean }
 export type TaskLists = Record<string, Task[]>
 
 const storageKey = 'daymark.tasks.v1'
@@ -9,6 +9,7 @@ function isTask(task: unknown): task is Task {
     && 'text' in task && typeof task.text === 'string'
     && 'completed' in task && typeof task.completed === 'boolean'
     && (!('note' in task) || typeof task.note === 'string')
+    && (!('starred' in task) || typeof task.starred === 'boolean')
 }
 
 export const taskStorage = {

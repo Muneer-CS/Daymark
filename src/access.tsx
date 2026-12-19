@@ -54,7 +54,7 @@ function SignIn() {
 
 type RenderWorkspace = (sync: Sync, onSignOut: () => void) => ReactNode
 
-function OwnerAccess({ user, onSignOut, children }: { user: User; onSignOut: () => void; children: RenderWorkspace }) {
+function AccountAccess({ user, onSignOut, children }: { user: User; onSignOut: () => void; children: RenderWorkspace }) {
   const client = firebase!
   const sync = useTaskSync(client.db, client.project, user.uid)
   if (sync.status === 'ready') return children(sync, onSignOut)
@@ -62,7 +62,7 @@ function OwnerAccess({ user, onSignOut, children }: { user: User; onSignOut: () 
     <AccountScreen onSignOut={onSignOut}>
       {sync.status === 'denied' ? <>
         <h1>Access denied</h1>
-        <p>This account doesn’t have access to Daymark. Sign in with the designated owner account.</p>
+        <p>This account hasn’t been given a Daymark workspace. Ask the person who created your account to finish setting it up.</p>
       </> : <>
         <h1>{sync.status === 'error' ? 'Connection failed' : 'Connecting…'}</h1>
         <p role="status">{sync.status === 'loading' ? 'Waiting for Firestore to verify access to your private checklists.' : 'Daymark couldn’t reach your checklists.'}</p>
@@ -87,10 +87,10 @@ export function AccessGate({ children }: { children: RenderWorkspace }) {
   if (!user) return <SignIn />
   return <>
     {signOutError && <p className="save-error shell" role="alert">Sign-out failed. Please try again.</p>}
-    <OwnerAccess key={user.uid} user={user} onSignOut={() => {
+    <AccountAccess key={user.uid} user={user} onSignOut={() => {
       setSignOutError(false)
       if (firebase) void signOut(firebase.auth).catch(() => setSignOutError(true))
-    }}>{children}</OwnerAccess>
+    }}>{children}</AccountAccess>
   </>
 }
 

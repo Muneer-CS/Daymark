@@ -21,6 +21,13 @@ export function dayKey(date: Date) {
   return `${monthKey(date)}-${String(date.getDate()).padStart(2, '0')}`
 }
 
+export function dateFromKey(key: string) {
+  const parts = /^(\d{4,6})-(\d{2})-(\d{2})$/.exec(key)
+  if (!parts) return
+  const date = localDate(Number(parts[1]), Number(parts[2]) - 1, Number(parts[3]))
+  if (dayKey(date) === key) return date
+}
+
 export const monthLabel = (date: Date) => monthFormat.format(date)
 export const dayLabel = (date: Date) => dateFormat.format(date)
 

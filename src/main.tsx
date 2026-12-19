@@ -1,11 +1,16 @@
-import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { createRoot } from 'react-dom/client'
-import { calendarDays, dayKey, dayLabel, monthKey, monthLabel, monthStart } from './calendar'
+import { calendarDays, dateFromKey, dayKey, dayLabel, localDate, monthKey, monthLabel, monthStart } from './calendar'
 import { DailyPopup, TaskPreview, dateButtonId, usePhoneLayout } from './daily-overlays'
+import { DateTaskDialog, type TaskCommand } from './date-task-dialog'
 import { taskStorage, type Task, type TaskLists } from './storage'
 import { AccessGate, SyncNotice, type Sync } from './access'
-import { newId, type Change } from './task-sync'
+import { newId, toLists, type Change, type ListedTask } from './task-sync'
 import { noteLimit } from './note-sync'
+import { TaskOverview } from './task-overview'
+import { TaskSearch, type SearchResult } from './task-search'
+import { RepeatDialog } from './repeat-dialog'
+import { repeatLabel } from './repeat'
 import { ThemeControl, ThemeProvider } from './theme'
 import './styles.css'
 
@@ -14,7 +19,7 @@ const weekdays = [
   ['Thu', 'Thursday'], ['Fri', 'Friday'], ['Sat', 'Saturday'],
 ]
 
-type Removal = { listKey: string; task: Task; deletion: string }
+type Removal = { listKey: string; task: ListedTask; deletion: string; skipped?: boolean }
 type Preview = { day: string; source: 'pointer' | 'focus' }
 
 function loadTasks() {
@@ -103,8 +108,12 @@ function Calendar({ month, today, selected, lists, notes, preview, onPreview, on
   )
 }
 
-type TaskAction = { kind: 'add'; task: Task } | { kind: 'edit'; taskId: string; text: string }
-  | { kind: 'complete'; taskId: string; completed: boolean } | { kind: 'delete'; task: Task }
+type TaskAction = { kind: 'add'; task: Task } | { task: ListedTask } & (
+  | { kind: 'edit'; text: string } | { kind: 'complete'; completed: boolean }
+  | { kind: 'star'; starred: boolean } | { kind: 'delete'; skipped?: boolean } | { kind: 'move'; destination: string }
+)
+
+const checklistTaskId = (daily: boolean, task: ListedTask) => `${daily ? 'daily' : 'monthly'}-task-${task.recordId}`
 
 type NoteEditor = {
   text: string
@@ -114,10 +123,10 @@ type NoteEditor = {
   retry: () => void
 }
 
-function NoteField({ editor, label, inline = false }: { editor: NoteEditor; label: string; inline?: boolean }) {
+function NoteField({ editor, label, id, inline = false }: { editor: NoteEditor; label: string; id: string; inline?: boolean }) {
   return (
     <div className={inline ? 'note-editor task-note-editor' : 'note-editor'}>
-      <textarea aria-label={label} placeholder="Write a note…" value={editor.text}
+      <textarea id={id} aria-label={label} placeholder="Write a note…" value={editor.text}
         autoFocus={inline} maxLength={noteLimit} onChange={event => editor.update(event.target.value)} />
       <div className="note-feedback">
         {editor.failed ? <>
@@ -129,16 +138,19 @@ function NoteField({ editor, label, inline = false }: { editor: NoteEditor; labe
   )
 }
 
-function Checklist({ title, context, tasks, note, taskNote, onClose, footer, notice, onAction }: {
+function Checklist({ title, context, tasks, note, taskNote, target, onClose, footer, notice, onAction, onMove, onRepeat }: {
   title: string
   context?: string
-  tasks: Task[]
+  tasks: ListedTask[]
   note?: NoteEditor
-  taskNote: (task: Task) => NoteEditor
+  taskNote: (task: ListedTask) => NoteEditor
+  target?: SearchResult
   onClose?: () => void
   footer?: ReactNode
   notice?: ReactNode
   onAction: (action: TaskAction) => void
+  onMove: (task: ListedTask) => void
+  onRepeat?: (task: ListedTask) => void
 }) {
   const [draft, setDraft] = useState('')
   const [addError, setAddError] = useState(false)
@@ -150,6 +162,17 @@ function Checklist({ title, context, tasks, note, taskNote, onClose, footer, not
   const completed = tasks.filter(task => task.completed).length
   const headingId = onClose ? 'daily-title' : 'checklist-title'
   const errorId = `${headingId}-add-error`
+
+  useEffect(() => {
+    if (!target) return
+    setEditing(null)
+    setPane(target.kind === 'daily-note' ? 'notes' : 'tasks')
+    setExpandedNote(target.kind === 'task-note' ? target.task.recordId : null)
+    const id = target.kind === 'daily-note' ? 'daily-note-field'
+      : checklistTaskId(headingId === 'daily-title', target.task) + (target.kind === 'task-note' ? '-note' : '')
+    const frame = requestAnimationFrame(() => document.getElementById(id)?.focus())
+    return () => cancelAnimationFrame(frame)
+  }, [target, headingId])
 
   function addTask(event: FormEvent) {
     event.preventDefault()
@@ -177,54 +200,68 @@ function Checklist({ title, context, tasks, note, taskNote, onClose, footer, not
     ) : (
       <ul className="task-list">
         {tasks.map(task => {
-          const noteOpen = expandedNote === task.id
+          const noteOpen = expandedNote === task.recordId
           const noteLabel = noteOpen ? 'Hide note' : task.note ? 'Note' : 'Add note'
+          const repeatDate = task.repeat && dateFromKey(task.repeat.start)
           return (
-            <li key={task.id} className="task">
+            <li key={task.recordId} className="task">
               <label className={`task-label${task.completed ? ' completed' : ''}`}
-                hidden={Boolean(onClose && editing?.id === task.id)}>
-                <input type="checkbox" checked={task.completed} aria-label={task.text}
-                  onChange={event => onAction({ kind: 'complete', taskId: task.id, completed: event.target.checked })} />
-                <span className="task-text">{task.text}</span>
+                hidden={Boolean(onClose && editing?.id === task.recordId)}>
+                <input id={checklistTaskId(Boolean(onClose), task)} type="checkbox" checked={task.completed} aria-label={task.text}
+                  onChange={event => onAction({ kind: 'complete', task, completed: event.target.checked })} />
+                <span className="task-text">{task.text}
+                  {task.repeat && repeatDate && <small className="task-schedule">
+                    {repeatLabel(task.repeat.frequency, repeatDate)}{task.repeat.through ? ' · Ended' : ''}
+                  </small>}
+                </span>
               </label>
-              <div className="task-actions" hidden={Boolean(onClose && editing?.id === task.id)}>
+              <div className="task-actions" hidden={Boolean(onClose && editing?.id === task.recordId)}>
+                <button type="button" className="star-button" aria-label={`Star ${task.text}`} aria-pressed={Boolean(task.starred)}
+                  onClick={() => onAction({ kind: 'star', task, starred: !task.starred })}>
+                  <span aria-hidden="true">{task.starred ? '★' : '☆'}</span>
+                </button>
                 <button type="button" className="task-note-button" aria-label={`${noteLabel} for ${task.text}`}
-                  aria-expanded={noteOpen} onClick={() => setExpandedNote(noteOpen ? null : task.id)}>
+                  aria-expanded={noteOpen} onClick={() => setExpandedNote(noteOpen ? null : task.recordId)}>
                   {noteLabel}
                 </button>
                 <button type="button" className="edit-button" aria-label={`Edit ${task.text}`}
-                  aria-expanded={editing?.id === task.id}
+                  aria-expanded={editing?.id === task.recordId}
                   onClick={event => {
                     editButton.current = event.currentTarget
                     setExpandedNote(null)
-                    setEditing({ id: task.id, text: task.text })
+                    setEditing({ id: task.recordId, text: task.text })
                   }}>Edit</button>
+                <button type="button" aria-label={`Move ${task.text}`} aria-haspopup="dialog"
+                  onClick={() => onMove(task)}>Move</button>
+                {onRepeat && <button type="button" aria-label={`Repeat ${task.text}`} aria-haspopup="dialog"
+                  onClick={() => onRepeat(task)}>Repeat</button>}
                 <button type="button" className="delete-button" aria-label={`Delete ${task.text}`}
                   onClick={() => {
-                    if (editing?.id === task.id) setEditing(null)
+                    if (editing?.id === task.recordId) setEditing(null)
                     if (noteOpen) setExpandedNote(null)
                     onAction({ kind: 'delete', task })
                   }}>Delete</button>
               </div>
-              {editing?.id === task.id && (
+              {editing?.id === task.recordId && (
                 <form className="edit-form" onSubmit={event => {
                   event.preventDefault()
                   const text = editing.text.trim()
                   if (!text) return
-                  onAction({ kind: 'edit', taskId: task.id, text })
+                  onAction({ kind: 'edit', task, text })
                   finishEditing()
                 }} onKeyDown={event => {
                   if (event.key === 'Escape' && !onClose) finishEditing()
                 }}>
                   <input autoFocus aria-label="Edit task" value={editing.text}
-                    onChange={event => setEditing({ id: task.id, text: event.target.value })} />
+                    onChange={event => setEditing({ id: task.recordId, text: event.target.value })} />
                   <div className="edit-actions">
                     <button type="submit" className="primary" disabled={!editing.text.trim()}>Save</button>
                     <button type="button" className="secondary" onClick={finishEditing}>Cancel</button>
                   </div>
                 </form>
               )}
-              {noteOpen && <NoteField inline editor={taskNote(task)} label={`Task note for ${task.text}`} />}
+              {noteOpen && <NoteField inline editor={taskNote(task)} label={`Task note for ${task.text}`}
+                id={`${checklistTaskId(Boolean(onClose), task)}-note`} />}
             </li>
           )
         })}
@@ -249,7 +286,7 @@ function Checklist({ title, context, tasks, note, taskNote, onClose, footer, not
         <button type="button" aria-pressed={pane === 'notes'} onClick={() => { setPane('notes'); setExpandedNote(null) }}>Notes</button>
       </div>}
       {pane === 'notes' && note ? (
-        <NoteField editor={note} label={`Note for ${title}`} />
+        <NoteField editor={note} id="daily-note-field" label={`Note for ${title}`} />
       ) : <>
         <form className="add-form" onSubmit={addTask}>
           <input ref={addField} aria-label="New task" placeholder="Add a task…" value={draft}
@@ -267,21 +304,32 @@ function Checklist({ title, context, tasks, note, taskNote, onClose, footer, not
 }
 
 function App({ sync, onSignOut }: { sync: Sync; onSignOut: () => void }) {
-  const [local] = useState(loadTasks)
-  const lists = sync.lists
+  const [local] = useState(() => sync.canImport ? loadTasks() : { lists: {}, error: '' })
   const [today, setToday] = useState(() => new Date())
   const [month, setMonth] = useState(() => monthStart(today))
+  const lists = useMemo(() => toLists(sync.records, [
+    { through: localDate(today.getFullYear(), today.getMonth(), today.getDate() + 6) },
+    { from: month, through: localDate(month.getFullYear(), month.getMonth() + 1, 0) },
+  ]), [sync.records, month, today])
   const [selected, setSelected] = useState<Date | null>(null)
+  const [focusTaskId, setFocusTaskId] = useState<string>()
   const [preview, setPreview] = useState<Preview | null>(null)
   const [removal, setRemoval] = useState<Removal | null>(null)
+  const [command, setCommand] = useState<TaskCommand | null>(null)
+  const [searchOpen, setSearchOpen] = useState(false)
+  const [searchTarget, setSearchTarget] = useState<SearchResult>()
+  const [repeatTarget, setRepeatTarget] = useState<ListedTask>()
+  const [addedDate, setAddedDate] = useState<Date | null>(null)
   const lastPosition = useRef(0)
   const phone = usePhoneLayout()
   const monthList = monthKey(month)
   const dayList = selected && dayKey(selected)
+  const modalOpen = Boolean(command || searchOpen || repeatTarget)
   const visiblePreview = !selected && preview && lists[preview.day]?.length ? preview : null
 
   const closeDay = useCallback(() => {
     setSelected(null)
+    setSearchTarget(undefined)
     if (dayList) {
       requestAnimationFrame(() => document.getElementById(dateButtonId(dayList))?.focus({ preventScroll: true }))
     }
@@ -289,7 +337,7 @@ function App({ sync, onSignOut }: { sync: Sync; onSignOut: () => void }) {
 
   useEffect(() => {
     function onKey(event: KeyboardEvent) {
-      if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing) return
+      if (modalOpen || event.key !== 'Escape' || event.defaultPrevented || event.isComposing) return
       if (dayList) {
         event.preventDefault()
         closeDay()
@@ -298,8 +346,8 @@ function App({ sync, onSignOut }: { sync: Sync; onSignOut: () => void }) {
       }
     }
     function onOutsideClick(event: MouseEvent) {
-      if (!dayList || phone || !(event.target instanceof Element)) return
-      if (!event.target.closest('#daily-popup, .date, .today-button')) closeDay()
+      if (modalOpen || !dayList || phone || !(event.target instanceof Element)) return
+      if (!event.target.closest('#daily-popup, .date, .today-button, [data-open-checklist]')) closeDay()
     }
     document.addEventListener('keydown', onKey)
     document.addEventListener('click', onOutsideClick, true)
@@ -307,7 +355,7 @@ function App({ sync, onSignOut }: { sync: Sync; onSignOut: () => void }) {
       document.removeEventListener('keydown', onKey)
       document.removeEventListener('click', onOutsideClick, true)
     }
-  }, [dayList, phone, closeDay])
+  }, [modalOpen, dayList, phone, closeDay])
 
   useEffect(() => {
     if (!removal) return
@@ -316,12 +364,22 @@ function App({ sync, onSignOut }: { sync: Sync; onSignOut: () => void }) {
   }, [removal])
 
   useEffect(() => {
-    const refreshToday = () => setToday(new Date())
-    const timer = window.setInterval(refreshToday, 60_000)
+    let timer: number
+    function refreshToday() {
+      window.clearTimeout(timer)
+      const now = new Date()
+      setToday(previous => dayKey(previous) === dayKey(now) ? previous : now)
+      const midnight = new Date(now)
+      midnight.setHours(24, 0, 0, 0)
+      timer = window.setTimeout(refreshToday, Math.min(60_000, midnight.getTime() - now.getTime()))
+    }
+    refreshToday()
     window.addEventListener('focus', refreshToday)
+    document.addEventListener('visibilitychange', refreshToday)
     return () => {
-      window.clearInterval(timer)
+      window.clearTimeout(timer)
       window.removeEventListener('focus', refreshToday)
+      document.removeEventListener('visibilitychange', refreshToday)
     }
   }, [])
 
@@ -329,7 +387,7 @@ function App({ sync, onSignOut }: { sync: Sync; onSignOut: () => void }) {
     if (!removal) return
     sync.enqueue({
       kind: 'restore', opId: newId(), listKey: removal.listKey, taskId: removal.task.id,
-      task: removal.task, deletion: removal.deletion,
+      recordId: removal.task.recordId, occurrence: removal.task.occurrence, task: removal.task, deletion: removal.deletion,
     })
     setRemoval(null)
   }
@@ -339,28 +397,47 @@ function App({ sync, onSignOut }: { sync: Sync; onSignOut: () => void }) {
     const base = { opId, listKey }
     let change: Change
     if (action.kind === 'delete') {
-      setRemoval({ listKey, task: action.task, deletion: opId })
-      change = { ...base, kind: 'delete', taskId: action.task.id }
+      setRemoval({ listKey, task: action.task, deletion: opId, skipped: action.skipped })
+      change = { ...base, kind: 'delete', taskId: action.task.id, recordId: action.task.recordId, occurrence: action.task.occurrence }
     } else if (action.kind === 'add') {
       lastPosition.current = Math.max(Date.now(), lastPosition.current + 1)
       change = { ...base, ...action, taskId: action.task.id, position: lastPosition.current }
     } else {
-      change = { ...base, ...action }
+      const { task, ...update } = action
+      change = { ...base, ...update, taskId: task.id, recordId: task.recordId, occurrence: task.occurrence }
     }
     sync.enqueue(change)
   }
 
-  function taskNoteFor(listKey: string, task: Task): NoteEditor {
-    const state = sync.taskNoteState(listKey, task.id)
+  function taskNoteFor(listKey: string, task: ListedTask): NoteEditor {
+    const state = sync.taskNoteState(task)
     return {
       text: task.note ?? '', pending: state === 'pending', failed: state === 'failed',
-      update: text => sync.editTaskNote(listKey, task.id, text), retry: sync.retry,
+      update: text => sync.editTaskNote(listKey, task, text), retry: sync.retry,
     }
   }
 
   function openDate(date: Date) {
+    setSearchTarget(undefined)
     setPreview(null)
     setSelected(date)
+    setFocusTaskId(undefined)
+  }
+
+  function openDayTask(date: Date, task: ListedTask) {
+    if (monthKey(date) !== monthList) setMonth(monthStart(date))
+    openDate(date)
+    setFocusTaskId(checklistTaskId(true, task))
+    if (!phone) requestAnimationFrame(() => {
+      document.getElementById(dateButtonId(dayKey(date)))?.scrollIntoView({ block: 'nearest' })
+    })
+  }
+
+  function openMonthlyTask(task: ListedTask) {
+    setSearchTarget(undefined)
+    setSelected(null)
+    setPreview(null)
+    document.getElementById(checklistTaskId(false, task))?.focus()
   }
 
   function goToToday() {
@@ -370,9 +447,29 @@ function App({ sync, onSignOut }: { sync: Sync; onSignOut: () => void }) {
     openDate(now)
   }
 
+  function openMove(listKey: string, task: ListedTask) {
+    setPreview(null)
+    setCommand({ kind: 'move', listKey, task })
+  }
+
+  function openSearchResult(result: SearchResult) {
+    const date = dateFromKey(result.listKey)
+    const resultMonth = date ?? dateFromKey(`${result.listKey}-01`)
+    if (!resultMonth) return
+    if (monthKey(resultMonth) !== monthList) setMonth(monthStart(resultMonth))
+    setSearchOpen(false)
+    setPreview(null)
+    setFocusTaskId(undefined)
+    setSelected(date ?? null)
+    setSearchTarget(result)
+    if (date && !phone) requestAnimationFrame(() => {
+      document.getElementById(dateButtonId(result.listKey))?.scrollIntoView({ block: 'nearest' })
+    })
+  }
+
   const undo = removal && (
     <div className={selected ? 'daily-undo' : 'toast'}>
-      <span role="status">Task deleted</span>
+      <span role="status">{removal.skipped ? 'Occurrence skipped' : 'Task deleted'}</span>
       <button type="button" onClick={undoDelete}>Undo</button>
     </div>
   )
@@ -384,6 +481,10 @@ function App({ sync, onSignOut }: { sync: Sync; onSignOut: () => void }) {
           <div className="brand"><span className="brand-icon" aria-hidden="true" />Daymark</div>
           <div className="account-tools">
             <time className="current-date" dateTime={dayKey(today)}>{dayLabel(today)}</time>
+            <button type="button" className="secondary" aria-haspopup="dialog" data-open-checklist
+              onClick={() => { setPreview(null); setSearchOpen(true) }}>Search</button>
+            <button type="button" className="primary quick-add" aria-haspopup="dialog" data-open-checklist
+              onClick={() => { setPreview(null); setAddedDate(null); setCommand({ kind: 'quick-add' }) }}>Quick Add</button>
             <ThemeControl />
             <button type="button" className="secondary" onClick={onSignOut}>Sign out</button>
           </div>
@@ -392,6 +493,7 @@ function App({ sync, onSignOut }: { sync: Sync; onSignOut: () => void }) {
       <main className="shell main" inert={Boolean(phone && selected)}>
         <h1>Calendar</h1>
         <SyncNotice sync={sync} />
+        {addedDate && <p className="quick-add-status" role="status">Task added to {dayLabel(addedDate)}.</p>}
         {local.error && <p className="save-error" role="alert">{local.error}</p>}
         {Object.values(local.lists).some(tasks => tasks.length) && <div className="import-notice">
           <span role="status">
@@ -410,19 +512,28 @@ function App({ sync, onSignOut }: { sync: Sync; onSignOut: () => void }) {
             onDismissPreview={item => setPreview(active =>
               active?.day === item.day && active.source === item.source ? null : active)}
             onSelect={openDate}
-            onMove={offset => { setMonth(monthStart(month, offset)); setSelected(null); setPreview(null) }}
+            onMove={offset => { setMonth(monthStart(month, offset)); setSelected(null); setPreview(null); setSearchTarget(undefined) }}
             onToday={goToToday} />
           <Checklist key={monthList} title="This Month’s To-Dos" context={monthLabel(month)}
             tasks={lists[monthList] ?? []}
+            target={searchTarget?.listKey === monthList ? searchTarget : undefined}
             taskNote={task => taskNoteFor(monthList, task)}
+            onMove={task => openMove(monthList, task)}
             onAction={action => applyAction(monthList, action)} />
+          <TaskOverview today={today} month={month} lists={lists}
+            onOpenDay={openDayTask} onOpenMonthly={openMonthlyTask}
+            onMove={openMove}
+            onComplete={(key, task, completed) => applyAction(key, { kind: 'complete', task, completed })} />
         </div>
       </main>
       {visiblePreview && <TaskPreview day={visiblePreview.day} tasks={lists[visiblePreview.day]} />}
       {selected && dayList ? (
-        <DailyPopup day={dayList} phone={phone} onClose={closeDay}>
+        <DailyPopup day={dayList} phone={phone} onClose={closeDay} focusTaskId={focusTaskId}>
           <Checklist key={dayList} title={dayLabel(selected)} tasks={lists[dayList] ?? []}
+            target={searchTarget?.listKey === dayList ? searchTarget : undefined}
             taskNote={task => taskNoteFor(dayList, task)}
+            onMove={task => openMove(dayList, task)}
+            onRepeat={setRepeatTarget}
             note={{
               text: sync.noteText[dayList] ?? '', pending: sync.notePending(dayList), failed: sync.noteFailed(dayList),
               update: text => sync.editNote(dayList, text), retry: sync.retry,
@@ -433,6 +544,35 @@ function App({ sync, onSignOut }: { sync: Sync; onSignOut: () => void }) {
       ) : (
         undo
       )}
+      {searchOpen && <TaskSearch records={sync.records} notes={sync.noteText} today={today}
+        onClose={() => setSearchOpen(false)} onOpen={openSearchResult} />}
+      {repeatTarget && selected && dayList && <RepeatDialog
+        task={{ ...repeatTarget, repeat: sync.records[repeatTarget.occurrence?.seriesId ?? repeatTarget.recordId]?.repeat }}
+        date={selected} cutoff={today} onClose={() => setRepeatTarget(undefined)}
+        onStart={frequency => {
+          sync.enqueue({ kind: 'repeat', frequency, listKey: dayList, opId: newId(),
+            recordId: repeatTarget.recordId, taskId: repeatTarget.id })
+          setRepeatTarget(undefined)
+        }}
+        onSkip={() => {
+          applyAction(dayList, { kind: 'delete', task: repeatTarget, skipped: true })
+          setRepeatTarget(undefined)
+        }}
+        onStop={() => {
+          sync.enqueue({ kind: 'stop-repeat', through: dayKey(today), listKey: dayList, opId: newId(),
+            recordId: repeatTarget.occurrence?.seriesId ?? repeatTarget.recordId, taskId: repeatTarget.id })
+          setRepeatTarget(undefined)
+        }} />}
+      {command && <DateTaskDialog command={command} today={today} onClose={() => setCommand(null)}
+        onSubmit={(date, title) => {
+          if (command.kind === 'quick-add') {
+            applyAction(dayKey(date), { kind: 'add', task: { id: newId(), text: title, completed: false } })
+            setAddedDate(date)
+          } else {
+            applyAction(command.listKey, { kind: 'move', task: command.task, destination: dayKey(date) })
+          }
+          setCommand(null)
+        }} />}
     </>
   )
 }

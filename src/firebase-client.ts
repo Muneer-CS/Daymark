@@ -3,15 +3,14 @@ import { initializeApp } from 'firebase/app'
 import { connectAuthEmulator, getAuth } from 'firebase/auth'
 import { connectFirestoreEmulator, getFirestore } from 'firebase/firestore'
 
-const env = import.meta.env
-export const emulatorMode = env.VITE_DAYMARK_EMULATORS === '1'
+export const emulatorMode = import.meta.env.VITE_DAYMARK_EMULATORS === '1'
 const config = emulatorMode
   ? { apiKey: 'demo-daymark-key', projectId: 'demo-daymark', authDomain: 'demo-daymark.firebaseapp.com' }
   : {
-    apiKey: env.VITE_FIREBASE_API_KEY,
-    projectId: env.VITE_FIREBASE_PROJECT_ID,
-    authDomain: env.VITE_FIREBASE_AUTH_DOMAIN,
-    appId: env.VITE_FIREBASE_APP_ID,
+    apiKey: import.meta.env.VITE_FIREBASE_API_KEY,
+    projectId: import.meta.env.VITE_FIREBASE_PROJECT_ID,
+    authDomain: import.meta.env.VITE_FIREBASE_AUTH_DOMAIN,
+    appId: import.meta.env.VITE_FIREBASE_APP_ID,
   }
 
 function configureFirebase() {
@@ -21,8 +20,9 @@ function configureFirebase() {
   const auth = getAuth(app)
   const db = getFirestore(app)
   if (emulatorMode) {
-    connectAuthEmulator(auth, 'http://127.0.0.1:9099', { disableWarnings: true })
-    connectFirestoreEmulator(db, '127.0.0.1', 8080)
+    // Keep emulator traffic on the preview origin, including in embedded browsers.
+    connectAuthEmulator(auth, location.origin, { disableWarnings: true })
+    connectFirestoreEmulator(db, location.hostname, Number(location.port) || 80)
   }
   return { auth, db, project: config.projectId }
 }
