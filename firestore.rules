@@ -64,6 +64,13 @@ service cloud.firestore {
       return request.resource.data.keys().hasOnly(['savedAt'])
         && request.resource.data.savedAt == request.time;
     }
+    function validChecklist() {
+      let data = request.resource.data;
+      return data.keys().hasAll(['title', 'created', 'items'])
+        && data.keys().hasOnly(['title', 'created', 'items'])
+        && data.title is string && data.title.size() <= 120 && data.title.matches('.*\\S.*')
+        && data.created is int && data.items is map;
+    }
 
     // Keep the original owner's live collections at their existing paths.
     match /daymarkConfig/owner {
@@ -84,6 +91,11 @@ service cloud.firestore {
       allow get: if isOwner();
       allow create: if isOwner() && validReceipt();
     }
+    match /daymarkLists/{listId} {
+      allow read, delete: if isOwner();
+      allow create: if isOwner() && validChecklist();
+      allow update: if isOwner() && validChecklist() && request.resource.data.created == resource.data.created;
+    }
 
     // Only project administrators can provision or change the account document.
     match /daymarkAccounts/{uid} {
@@ -101,6 +113,11 @@ service cloud.firestore {
       match /daymarkOperations/{operationId} {
         allow get: if isAccount(uid);
         allow create: if isAccount(uid) && validReceipt();
+      }
+      match /daymarkLists/{listId} {
+        allow read, delete: if isAccount(uid);
+        allow create: if isAccount(uid) && validChecklist();
+        allow update: if isAccount(uid) && validChecklist() && request.resource.data.created == resource.data.created;
       }
     }
   }

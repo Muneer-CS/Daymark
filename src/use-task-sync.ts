@@ -234,7 +234,7 @@ export function useTaskSync(db: Firestore, project: string, uid: string) {
   }
 
   return {
-    status, cached, records: projectedRecords, enqueue, noteText, browserError, pendingCount: queue.length, failure: first?.failed,
+    status, workspace, cached, records: projectedRecords, enqueue, noteText, browserError, pendingCount: queue.length, failure: first?.failed,
     editNote: (day: string, text: string) => enqueue({ kind: 'note', opId: newId(), day, text }),
     editTaskNote: (listKey: string, task: ListedTask, text: string) => enqueue({
       kind: 'task-note', opId: newId(), listKey, taskId: task.id, recordId: task.recordId, occurrence: task.occurrence, text,

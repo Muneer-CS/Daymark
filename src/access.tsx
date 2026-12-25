@@ -11,7 +11,7 @@ function AccountScreen({ children, onSignOut }: { children: ReactNode; onSignOut
     <main className="shell account-shell">
       <section className="card account-card">
         <div className="account-heading">
-          <div className="brand"><span className="brand-icon" aria-hidden="true" />Daymark</div>
+          <div className="brand"><img className="brand-icon" src="/daymark-icon.png" alt="" width="34" height="34" />Daymark</div>
           <ThemeControl />
         </div>
         {children}

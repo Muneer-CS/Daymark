@@ -7,7 +7,9 @@ import { taskStorage, type Task, type TaskLists } from './storage'
 import { AccessGate, SyncNotice, type Sync } from './access'
 import { newId, toLists, type Change, type ListedTask } from './task-sync'
 import { noteLimit } from './note-sync'
-import { TaskOverview } from './task-overview'
+import { ImportantTasks, TaskOverview } from './task-overview'
+import { ListsScreen } from './lists-screen'
+import { firebase } from './firebase-client'
 import { TaskSearch, type SearchResult } from './task-search'
 import { RepeatDialog } from './repeat-dialog'
 import { repeatLabel } from './repeat'
@@ -199,7 +201,7 @@ function Checklist({ title, context, tasks, note, taskNote, target, onClose, foo
       <div className="empty"><span className="empty-icon" aria-hidden="true">✓</span><p>No tasks yet</p></div>
     ) : (
       <ul className="task-list">
-        {tasks.map(task => {
+        {tasks.map((task, index) => {
           const noteOpen = expandedNote === task.recordId
           const noteLabel = noteOpen ? 'Hide note' : task.note ? 'Note' : 'Add note'
           const repeatDate = task.repeat && dateFromKey(task.repeat.start)
@@ -207,6 +209,7 @@ function Checklist({ title, context, tasks, note, taskNote, target, onClose, foo
             <li key={task.recordId} className="task">
               <label className={`task-label${task.completed ? ' completed' : ''}`}
                 hidden={Boolean(onClose && editing?.id === task.recordId)}>
+                {onClose && <span className="task-number">{index + 1}.</span>}
                 <input id={checklistTaskId(Boolean(onClose), task)} type="checkbox" checked={task.completed} aria-label={task.text}
                   onChange={event => onAction({ kind: 'complete', task, completed: event.target.checked })} />
                 <span className="task-text">{task.text}
@@ -305,6 +308,7 @@ function Checklist({ title, context, tasks, note, taskNote, target, onClose, foo
 
 function App({ sync, onSignOut }: { sync: Sync; onSignOut: () => void }) {
   const [local] = useState(() => sync.canImport ? loadTasks() : { lists: {}, error: '' })
+  const [showLists, setShowLists] = useState(() => location.hash === '#lists')
   const [today, setToday] = useState(() => new Date())
   const [month, setMonth] = useState(() => monthStart(today))
   const lists = useMemo(() => toLists(sync.records, [
@@ -326,6 +330,21 @@ function App({ sync, onSignOut }: { sync: Sync; onSignOut: () => void }) {
   const dayList = selected && dayKey(selected)
   const modalOpen = Boolean(command || searchOpen || repeatTarget)
   const visiblePreview = !selected && preview && lists[preview.day]?.length ? preview : null
+
+  useEffect(() => {
+    function navigate() {
+      setShowLists(location.hash === '#lists')
+      setSelected(null)
+      setPreview(null)
+      setSearchTarget(undefined)
+      setSearchOpen(false)
+      setCommand(null)
+      setRepeatTarget(undefined)
+      window.scrollTo(0, 0)
+    }
+    window.addEventListener('hashchange', navigate)
+    return () => window.removeEventListener('hashchange', navigate)
+  }, [])
 
   const closeDay = useCallback(() => {
     setSelected(null)
@@ -478,19 +497,27 @@ function App({ sync, onSignOut }: { sync: Sync; onSignOut: () => void }) {
     <>
       <header className="masthead" inert={Boolean(phone && selected)}>
         <div className="shell masthead-inner">
-          <div className="brand"><span className="brand-icon" aria-hidden="true" />Daymark</div>
+          <div className="brand"><img className="brand-icon" src="/daymark-icon.png" alt="" width="34" height="34" />Daymark</div>
           <div className="account-tools">
             <time className="current-date" dateTime={dayKey(today)}>{dayLabel(today)}</time>
-            <button type="button" className="secondary" aria-haspopup="dialog" data-open-checklist
-              onClick={() => { setPreview(null); setSearchOpen(true) }}>Search</button>
-            <button type="button" className="primary quick-add" aria-haspopup="dialog" data-open-checklist
-              onClick={() => { setPreview(null); setAddedDate(null); setCommand({ kind: 'quick-add' }) }}>Quick Add</button>
+            <div className="screen-actions">
+              {!showLists && <>
+                <button type="button" className="secondary" aria-haspopup="dialog" data-open-checklist
+                  onClick={() => { setPreview(null); setSearchOpen(true) }}>Search</button>
+                <button type="button" className="primary quick-add" aria-haspopup="dialog" data-open-checklist
+                  onClick={() => { setPreview(null); setAddedDate(null); setCommand({ kind: 'quick-add' }) }}>Quick Add</button>
+              </>}
+              <button type="button" className={showLists ? 'primary' : 'secondary'}
+                onClick={() => { location.hash = showLists ? 'calendar' : 'lists' }}>{showLists ? 'Calendar' : 'Lists'}</button>
+            </div>
             <ThemeControl />
             <button type="button" className="secondary" onClick={onSignOut}>Sign out</button>
           </div>
         </div>
       </header>
-      <main className="shell main" inert={Boolean(phone && selected)}>
+      {showLists && firebase && sync.workspace ? (
+        <main className="shell main"><ListsScreen db={firebase.db} scope={sync.workspace} /></main>
+      ) : <main className="shell main" inert={Boolean(phone && selected)}>
         <h1>Calendar</h1>
         <SyncNotice sync={sync} />
         {addedDate && <p className="quick-add-status" role="status">Task added to {dayLabel(addedDate)}.</p>}
@@ -514,18 +541,21 @@ function App({ sync, onSignOut }: { sync: Sync; onSignOut: () => void }) {
             onSelect={openDate}
             onMove={offset => { setMonth(monthStart(month, offset)); setSelected(null); setPreview(null); setSearchTarget(undefined) }}
             onToday={goToToday} />
-          <Checklist key={monthList} title="This Month’s To-Dos" context={monthLabel(month)}
-            tasks={lists[monthList] ?? []}
-            target={searchTarget?.listKey === monthList ? searchTarget : undefined}
-            taskNote={task => taskNoteFor(monthList, task)}
-            onMove={task => openMove(monthList, task)}
-            onAction={action => applyAction(monthList, action)} />
-          <TaskOverview today={today} month={month} lists={lists}
-            onOpenDay={openDayTask} onOpenMonthly={openMonthlyTask}
+          <div className="month-sidebar">
+            <Checklist key={monthList} title="This Month’s To-Dos" context={monthLabel(month)}
+              tasks={lists[monthList] ?? []}
+              target={searchTarget?.listKey === monthList ? searchTarget : undefined}
+              taskNote={task => taskNoteFor(monthList, task)}
+              onMove={task => openMove(monthList, task)}
+              onAction={action => applyAction(monthList, action)} />
+            <ImportantTasks month={month} lists={lists} onOpenDay={openDayTask} onOpenMonthly={openMonthlyTask} />
+          </div>
+          <TaskOverview today={today} lists={lists}
+            onOpenDay={openDayTask}
             onMove={openMove}
             onComplete={(key, task, completed) => applyAction(key, { kind: 'complete', task, completed })} />
         </div>
-      </main>
+      </main>}
       {visiblePreview && <TaskPreview day={visiblePreview.day} tasks={lists[visiblePreview.day]} />}
       {selected && dayList ? (
         <DailyPopup day={dayList} phone={phone} onClose={closeDay} focusTaskId={focusTaskId}>

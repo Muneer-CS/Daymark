@@ -12,6 +12,6 @@ export async function resolveWorkspace(db: Firestore, uid: string): Promise<Work
   return { kind: 'personal', uid }
 }
 
-export function workspaceCollection(db: Firestore, scope: Workspace, name: 'daymarkTasks' | 'daymarkNotes' | 'daymarkOperations') {
+export function workspaceCollection(db: Firestore, scope: Workspace, name: 'daymarkTasks' | 'daymarkNotes' | 'daymarkOperations' | 'daymarkLists') {
   return scope.kind === 'owner' ? collection(db, name) : collection(db, 'daymarkAccounts', scope.uid, name)
 }
